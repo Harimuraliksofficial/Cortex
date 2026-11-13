@@ -27,7 +27,7 @@ def recall(query: str = "", token_budget: int = 1200, repo_path: str = "") -> st
     for the current repository and branch, fitted within the token budget.
     Always pass repo_path with the current workspace path to scope to the right project.
     """
-    db = get_db()
+    db = get_db(read_only=True)
     service = MemoryService(db)
     try:
         target_path = repo_path.strip() or None

@@ -53,12 +53,22 @@ LEAN_DDL = [
 ]
 
 class Database:
-    def __init__(self, db_path: Optional[str] = None):
+    def __init__(self, db_path: Optional[str] = None, read_only: bool = False):
         self.db_path = db_path or DEFAULT_DB_PATH
+        db_exists = os.path.exists(self.db_path)
+        self.read_only = read_only if db_exists else False
         os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
-        self.db = kuzu.Database(self.db_path)
+        try:
+            self.db = kuzu.Database(self.db_path, read_only=self.read_only)
+        except RuntimeError as e:
+            if "Could not set lock" in str(e) and not self.read_only and db_exists:
+                self.db = kuzu.Database(self.db_path, read_only=True)
+                self.read_only = True
+            else:
+                raise
         self.conn = kuzu.Connection(self.db)
-        self._init_schema()
+        if not self.read_only:
+            self._init_schema()
 
     def _init_schema(self):
         for stmt in LEAN_DDL:
@@ -88,8 +98,10 @@ class Database:
 
 _instance: Optional[Database] = None
 
-def get_db(db_path: Optional[str] = None) -> Database:
+def get_db(db_path: Optional[str] = None, read_only: bool = False) -> Database:
     global _instance
+    if read_only:
+        return Database(db_path, read_only=True)
     if _instance is None or (db_path and _instance.db_path != db_path):
-        _instance = Database(db_path)
+        _instance = Database(db_path, read_only=False)
     return _instance

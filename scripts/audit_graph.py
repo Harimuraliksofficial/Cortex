@@ -1,6 +1,8 @@
+import os
 import kuzu
+from brain.db import DEFAULT_DB_PATH
 
-db = kuzu.Database(r"C:\Users\ASUS\.knowledge-brain\brain.kuzu")
+db = kuzu.Database(DEFAULT_DB_PATH, read_only=True)
 conn = kuzu.Connection(db)
 
 def query(q, params=None):
