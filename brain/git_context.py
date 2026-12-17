@@ -1,71 +1,62 @@
-import subprocess
+﻿import hashlib
 import os
-import hashlib
-from typing import Dict, List, Optional
+import subprocess
+from pathlib import Path
 
-def get_git_context(repo_path: Optional[str] = None) -> Dict:
-    """
-    Fast discovery of Git context for the target workspace.
-    Minimizes subprocess overhead by batching lookups.
-    """
-    target_dir = os.path.abspath(repo_path) if repo_path else os.getcwd()
 
-    # Fast check: run rev-parse to get toplevel and branch in a single call
-    try:
-        res = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD", "HEAD"],
-            cwd=target_dir,
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=False
-        )
-        if res.returncode != 0:
-            raise FileNotFoundError("Not a git repository")
+def _git(path: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", *args],
+        cwd=path,
+        capture_output=True,
+        timeout=5,
+        check=False,
+    )
 
-        lines = res.stdout.strip().splitlines()
-        root_path = os.path.abspath(lines[0])
-        branch = lines[1] if len(lines) > 1 and lines[1] != "HEAD" else "main"
-        head_commit = lines[2] if len(lines) > 2 else ""
 
-        # Status check for dirty files
-        status_res = subprocess.run(
-            ["git", "status", "--short"],
-            cwd=root_path,
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=False
-        )
-        dirty_files = []
-        if status_res.returncode == 0 and status_res.stdout.strip():
-            for line in status_res.stdout.strip().splitlines():
-                parts = line.strip().split(maxsplit=1)
-                if len(parts) == 2:
-                    dirty_files.append(parts[1])
+def get_git_context(repo_path: str | None = None, *, include_dirty: bool = True) -> dict:
+    """Resolve the checkout, branch and current Git status for a workspace."""
+    target = Path(repo_path or os.getcwd()).expanduser().resolve(strict=True)
+    if not target.is_dir():
+        raise ValueError("repo_path must be a directory")
 
-        # Canonical repo_id derived from root path or origin
-        repo_id = hashlib.sha256(root_path.lower().encode("utf-8")).hexdigest()[:16]
-        repo_name = os.path.basename(root_path)
-
+    root_result = _git(target, "rev-parse", "--show-toplevel")
+    if root_result.returncode != 0:
+        if b"not a git repository" not in root_result.stderr.lower():
+            raise RuntimeError("Git could not resolve the workspace")
+        folder_hash = hashlib.sha256(os.path.normcase(str(target)).encode("utf-8")).hexdigest()[:12]
         return {
-            "repo_id": repo_id,
-            "repo_name": repo_name,
-            "branch": branch,
-            "head_commit": head_commit,
-            "dirty_files": dirty_files,
-            "is_git": True,
-            "root_path": root_path
+            "repo_id": f"local-{folder_hash}", "repo_name": target.name,
+            "branch": "__default__", "head_commit": None, "dirty_files": [],
+            "is_git": False, "root_path": str(target),
         }
-    except Exception:
-        # Non-git folder fallback
-        folder_hash = hashlib.sha256(target_dir.lower().encode("utf-8")).hexdigest()[:12]
-        return {
-            "repo_id": f"local-{folder_hash}",
-            "repo_name": os.path.basename(target_dir),
-            "branch": "__default__",
-            "head_commit": None,
-            "dirty_files": [],
-            "is_git": False,
-            "root_path": target_dir
-        }
+
+    root = Path(os.fsdecode(root_result.stdout.rstrip(b"\r\n"))).resolve()
+    head_result = _git(root, "rev-parse", "--verify", "HEAD")
+    head = head_result.stdout.decode().strip() if head_result.returncode == 0 else None
+    branch_result = _git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+    if branch_result.returncode == 0:
+        branch = os.fsdecode(branch_result.stdout.rstrip(b"\r\n"))
+    elif branch_result.returncode == 1 and head:
+        branch = f"detached:{head}"
+    else:
+        raise RuntimeError("Git could not resolve the current branch")
+
+    dirty_files = []
+    if include_dirty:
+        status = _git(root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+        if status.returncode != 0:
+            raise RuntimeError("Git could not read working tree status")
+        entries = iter(filter(None, status.stdout.split(b"\0")))
+        for entry in entries:
+            dirty_files.append(os.fsdecode(entry[3:]))
+            if b"R" in entry[:2] or b"C" in entry[:2]:
+                next(entries, None)  # Porcelain -z reports the destination first.
+
+    # Keep repository IDs compatible with databases created by earlier releases.
+    repo_id = hashlib.sha256(str(root).lower().encode("utf-8")).hexdigest()[:16]
+    return {
+        "repo_id": repo_id, "repo_name": root.name, "branch": branch,
+        "head_commit": head, "dirty_files": dirty_files,
+        "is_git": True, "root_path": str(root),
+    }

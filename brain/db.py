@@ -1,8 +1,12 @@
 import os
+import time
+from contextlib import contextmanager
+from typing import Any
+
 import kuzu
-from typing import Optional, Dict, Any
 
 DEFAULT_DB_PATH = os.path.expanduser("~/.knowledge-brain/brain.kuzu")
+
 
 LEAN_DDL = [
     # 1. Memory node: Active decisions, constraints, failed attempts
@@ -53,55 +57,59 @@ LEAN_DDL = [
 ]
 
 class Database:
-    def __init__(self, db_path: Optional[str] = None, read_only: bool = False):
-        self.db_path = db_path or DEFAULT_DB_PATH
-        db_exists = os.path.exists(self.db_path)
-        self.read_only = read_only if db_exists else False
-        os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
+    def __init__(self, db_path: str | None = None, read_only: bool = False):
+        self.db_path = os.path.abspath(db_path or os.environ.get("CORTEX_DB_PATH") or DEFAULT_DB_PATH)
+        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        deadline = time.monotonic() + 3
+        while True:
+            existing = os.path.isfile(self.db_path)
+            self.read_only = read_only and existing
+            try:
+                self.db = kuzu.Database(self.db_path, read_only=self.read_only)
+                break
+            except RuntimeError as exc:
+                if "lock" not in str(exc).lower():
+                    raise
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Knowledge Brain database is busy. Retry the tool call.") from exc
+                time.sleep(0.05)
         try:
-            self.db = kuzu.Database(self.db_path, read_only=self.read_only)
-        except RuntimeError as e:
-            if "Could not set lock" in str(e) and not self.read_only and db_exists:
-                self.db = kuzu.Database(self.db_path, read_only=True)
-                self.read_only = True
-            else:
-                raise
-        self.conn = kuzu.Connection(self.db)
-        if not self.read_only:
-            self._init_schema()
+            self.conn = kuzu.Connection(self.db)
+            if not self.read_only:
+                with self.transaction():
+                    for statement in LEAN_DDL:
+                        self.execute(statement)
+        except BaseException:
+            self.close()
+            raise
 
-    def _init_schema(self):
-        for stmt in LEAN_DDL:
-            cleaned = stmt.strip()
-            if cleaned:
-                try:
-                    self.conn.execute(cleaned)
-                except Exception as e:
-                    if "already exists" not in str(e).lower():
-                        print(f"Schema notice: {e}")
+    def execute(self, query: str, parameters: dict[str, Any] | None = None):
+        return self.conn.execute(query, parameters) if parameters else self.conn.execute(query)
 
-    def execute(self, query: str, parameters: Optional[Dict[str, Any]] = None):
-        if parameters:
-            return self.conn.execute(query, parameters)
-        return self.conn.execute(query)
+    @contextmanager
+    def transaction(self, read_only: bool = False):
+        self.execute("BEGIN TRANSACTION READ ONLY" if read_only else "BEGIN TRANSACTION")
+        try:
+            yield
+        except BaseException:
+            self.execute("ROLLBACK")
+            raise
+        else:
+            self.execute("COMMIT")
 
     def close(self):
-        global _instance
         try:
             if hasattr(self, "conn"):
-                del self.conn
-            if hasattr(self, "db"):
-                del self.db
-        except Exception:
-            pass
-        _instance = None
+                self.conn.close()
+        finally:
+            self.db.close()
 
-_instance: Optional[Database] = None
+    def __enter__(self):
+        return self
 
-def get_db(db_path: Optional[str] = None, read_only: bool = False) -> Database:
-    global _instance
-    if read_only:
-        return Database(db_path, read_only=True)
-    if _instance is None or (db_path and _instance.db_path != db_path):
-        _instance = Database(db_path, read_only=False)
-    return _instance
+    def __exit__(self, *exc):
+        self.close()
+
+
+def get_db(db_path: str | None = None, read_only: bool = False) -> Database:
+    return Database(db_path, read_only=read_only)

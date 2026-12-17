@@ -1,0 +1,122 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cortex | Project memory</title>
+<style>
+:root{color-scheme:dark;--paper:#101214;--panel:#191c20;--line:#30343a;--ink:#efefeb;--muted:#aaaeb7;--mint:#b7f2cb;--warm:#ffcaaa;--mono:Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main,header,.footer{width:min(1160px,calc(100% - 56px));margin:auto}header{height:80px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}.brand{font-size:20px;font-weight:750;letter-spacing:-.04em;display:flex;align-items:center;gap:12px}.mark{display:grid;place-items:center;width:32px;height:32px;background:var(--mint);border-radius:9px;color:#101a15;font-family:var(--mono);font-weight:800}.meta,.eyebrow{font:700 11px/1.5 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}.hero{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:center;gap:48px;padding:58px 0 46px}.hero h1{font-size:clamp(43px,7vw,85px);line-height:.98;letter-spacing:-.078em;margin:0;font-weight:720}.hero h1 span{display:block;color:var(--mint)}.hero p{color:var(--muted);margin:19px 0 25px;max-width:430px}.actions{display:flex;align-items:end;flex-wrap:wrap;gap:12px}.actions label{display:grid;gap:5px}button,select{font:inherit;font-weight:680;border:1px solid var(--line);border-radius:8px;padding:10px 14px}button{color:#111b14;background:var(--mint);border-color:var(--mint);cursor:pointer}button:hover{background:#d1f8dd}button:disabled{opacity:.65;cursor:wait}button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--mint);outline-offset:3px}select{background:var(--panel);color:var(--ink)}.map{padding:26px;border:1px solid var(--line);border-radius:16px;background:radial-gradient(ellipse at top right,#263127,transparent 78%),var(--panel);display:grid;gap:12px}.node{border:1px solid #424a46;padding:12px 14px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#191d1b}.node strong{font-size:15px}.node em{font:12px var(--mono);color:var(--muted);font-style:normal;text-align:right}.node.store{border-color:#5e8970;color:var(--mint);background:#202d25}.arrow{height:12px;line-height:12px;text-align:center;color:#8eaf9a}.barline{border-top:1px solid var(--line);border-bottom:1px solid var(--line);display:flex;gap:14px;justify-content:space-between;align-items:baseline;padding:11px 0;margin-bottom:19px}.barline p{padding:0;margin:0;color:var(--muted);font-size:13px}.results{display:grid;grid-template-columns:1fr 1.15fr;gap:14px}.card{min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:21px;overflow-wrap:anywhere}.card h2{font-size:22px;letter-spacing:-.04em;margin:5px 0 12px}.card p{color:var(--muted);margin:0}.card .eyebrow{color:var(--mint)}.output{white-space:pre-wrap;font:13px/1.56 var(--mono);color:#e4efe7;margin:10px 0 0}.history{display:grid;gap:10px;font-size:14px}.history strong{font-size:11px;color:var(--mint);display:block}.chart{display:grid;gap:12px}.chart p{font-size:13px;display:flex;justify-content:space-between;gap:8px}.track{height:7px;background:#363b40;border-radius:20px;overflow:hidden;margin-top:4px}.fill{height:100%;background:var(--mint);width:0;transition:width .4s ease}.fill.source{background:#7c8595}.checks{list-style:none;padding:0;margin:0;display:grid;gap:6px;font-size:14px}.checks li{display:flex;gap:9px}.checks strong{color:var(--mint);font:700 11px var(--mono);padding-top:5px;min-width:65px}.checks .missing strong{color:var(--warm)}.lineage{display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:var(--mint);font-size:14px;margin:14px 0}.lineage del{color:var(--muted)}details{border-top:1px solid var(--line);margin-top:14px;padding-top:11px;font-size:13px}summary{cursor:pointer;color:var(--muted)}.footer{margin-top:22px;padding:18px 0 30px;color:var(--muted);font-size:12px}.hide{display:none}
+@media(max-width:750px){main,header,.footer{width:calc(100% - 32px)}header{height:64px}.hero{grid-template-columns:1fr;gap:27px;padding:36px 0 30px}.results{grid-template-columns:1fr}.barline{display:block}.map{padding:17px}.card{padding:17px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="brand"><span class="mark" aria-hidden="true">Cx</span>Cortex</div><span class="meta">Live MCP demo</span></header>
+<main>
+<section class="hero">
+<div>
+<h1>Switch tools.<span>Keep the context.</span></h1>
+<p>Two independent coding sessions pick up the same ticketing task. Cortex carries the decision, the failed approach, and the next action across the handoff.</p>
+<div class="actions">
+<button id="run">Run the live handoff <span aria-hidden="true">↗</span></button>
+<label><span class="eyebrow">Recall cap</span><select id="budget"><option value="256">256 bytes</option><option value="720" selected>720 bytes</option><option value="1200">1,200 bytes</option></select></label>
+</div>
+</div>
+<div class="map" aria-label="Handoff flow">
+<div class="node"><strong>Session A</strong><em id="a-state">Saves project memory</em></div>
+<div class="arrow" aria-hidden="true">↓</div>
+<div class="node store"><strong>Cortex</strong><em>Kùzu graph · on disk</em></div>
+<div class="arrow" aria-hidden="true">↓</div>
+<div class="node"><strong>Session B</strong><em id="b-state">Starts with a fresh connection</em></div>
+</div>
+</section>
+<div class="barline"><span class="meta">Campus tickets / feature/tickets</span><p id="status" role="status">Ready to run. Uses an isolated Git repo and database.</p></div>
+<section class="results" id="results" aria-label="Handoff evidence" aria-busy="false">
+<article class="card"><span class="eyebrow">Session A</span><h2>Source conversation</h2><p id="history-placeholder">The example begins with two requests competing for the last ticket.</p><div class="history" id="history"></div>
+<details id="receipt-box" class="hide"><summary>Show MCP save receipts</summary><pre id="receipts" class="output"></pre></details></article>
+<article class="card"><span class="eyebrow">Session B</span><h2>What the next agent gets</h2><p id="recall-placeholder">Run the live handoff to retrieve the next action and the current decision.</p><p id="query" class="meta"></p><pre id="context" class="output"></pre><details id="baseline-box" class="hide"><summary>Compare recall before the handoff</summary><pre id="cold" class="output"></pre></details></article>
+<article class="card"><span class="eyebrow">Context size</span><h2>What fits in the cap</h2><p id="chart-placeholder">Compare the example conversation and the returned text in UTF-8 bytes.</p>
+<div class="chart hide" id="chart">
+<div><p><span>Example conversation</span><span id="history-bytes"></span></p><div class="track"><div id="history-fill" class="fill source"></div></div></div>
+<div><p><span>MCP response</span><span id="recall-bytes"></span></p><div class="track"><div id="recall-fill" class="fill"></div></div></div>
+<ul id="case" class="checks"></ul>
+</div></article>
+<article class="card"><span class="eyebrow">Graph and branch evidence</span><h2>Which decision survived?</h2><p id="checks-placeholder">See the supersession edge and verify what a different Git branch can recall.</p><div id="lineage" class="lineage hide"></div><ul id="checks" class="checks"></ul>
+<details id="main-box" class="hide"><summary>Show actual recall on main</summary><pre id="main-context" class="output"></pre></details></article>
+</section>
+</main>
+<div class="footer">Scripted clients · Real MCP calls · Fresh demo database per run</div>
+<script>
+const el = id => document.getElementById(id);
+const put = (id, value) => el(id).textContent = value;
+const run = el('run');
+
+function checklist(id, entries, outcome) {
+  el(id).replaceChildren(...Object.entries(entries).map(([label, ok]) => {
+    const row = document.createElement('li');
+    const status = document.createElement('strong');
+    status.textContent = ok ? '✓ ' + outcome : id === 'case' ? 'Omitted' : 'Failed';
+    row.classList.toggle('missing', !ok);
+    row.append(status, label);
+    return row;
+  }));
+}
+
+function render(data) {
+  for (const id of ['history-placeholder','recall-placeholder','chart-placeholder','checks-placeholder']) el(id).classList.add('hide');
+  for (const id of ['receipt-box','baseline-box','chart','lineage','main-box']) el(id).classList.remove('hide');
+  el('history').replaceChildren(...data.history.map(([speaker, text]) => {
+    const message = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = speaker;
+    message.append(name, text);
+    return message;
+  }));
+  put('receipts', data.receipts.join('\n\n'));
+  put('query', 'Query · ' + data.query);
+  put('context', data.context || 'No context fit in the requested cap.');
+  put('cold', data.cold || 'No context returned.');
+  put('main-context', data.main || 'No context returned.');
+  put('history-bytes', data.history_bytes + ' B');
+  put('recall-bytes', data.context_bytes + ' / ' + data.budget + ' B');
+  const max = Math.max(data.history_bytes, data.context_bytes, 1);
+  el('history-fill').style.width = (100 * data.history_bytes / max) + '%';
+  el('recall-fill').style.width = (100 * data.context_bytes / max) + '%';
+  el('lineage').replaceChildren(...data.lineage.map(([current, retired]) => {
+    const edge = document.createElement('div');
+    const old = document.createElement('del');
+    old.textContent = retired;
+    edge.append(current + ' → replaced → ', old);
+    return edge;
+  }));
+  checklist('case', data.case, 'Included');
+  checklist('checks', data.checks, 'Passed');
+}
+
+run.addEventListener('click', async () => {
+  run.disabled = el('budget').disabled = true;
+  el('results').setAttribute('aria-busy', 'true');
+  put('a-state', 'Saving a checkpoint');
+  put('b-state', 'Waiting for fresh recall');
+  put('status', 'Running two MCP sessions. This takes a few seconds.');
+  try {
+    const response = await fetch('/run/' + el('budget').value, {method:'POST'});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    render(data);
+    put('a-state', 'Checkpoint saved · session closed');
+    put('b-state', 'Context retrieved · new process');
+    put('status', 'Handoff complete. Run again with a smaller cap to see what fits.');
+  } catch (error) {
+    put('a-state', 'Run interrupted');
+    put('b-state', 'Recall unavailable');
+    put('status', error.message || 'The run failed. Check the local server.');
+  } finally {
+    run.disabled = el('budget').disabled = false;
+    el('results').setAttribute('aria-busy', 'false');
+  }
+});
+</script>
+</body>
+</html>

@@ -1,128 +1,58 @@
-# Cortex: Persistent Graph Memory for Coding Agents
+﻿# Cortex | Project memory for coding agents
 
-**Cortex (Knowledge Brain)** is a high-performance Model Context Protocol (MCP) server that provides AI coding agents with **persistent, branch-aware, and mutable memory** powered by an embedded graph database ([KùzuDB](https://kuzudb.com)).
+Cortex is a local Model Context Protocol (MCP) server. One coding client records project decisions and a task checkpoint. Another client can reopen the same workspace and recover the information it needs to continue. FastMCP serves the tools over stdio. Kùzu stores the records and the relationships between decisions on disk.
 
-Unlike traditional vector databases that suffer from outdated context, conflicting documents, and context bloat, Cortex tracks **active architectural decisions, explicit supersession lineages, negative knowledge (failed attempts), and task handovers**.
+## Run the judge demo
 
----
+Use Python 3.10 or newer and Git. From the repository root, run:
 
-## ⚡ Core Capabilities
-
-1. **Decision Supersession**: When a tool or framework is replaced (e.g. SQLite → SQLAlchemy), Cortex updates the old decision to `superseded` and creates an explicit `[:SUPERSEDES]` graph edge. Agents never hallucinate obsolete architectures.
-2. **Negative Knowledge Tracking**: Store failed engineering attempts as `kind="failed_attempt"` to prevent future agents from repeating loops of known mistakes.
-3. **Live Git Handover Checkpoints**: `handoff()` captures project summaries, next steps, blockers, and automatically discovers uncommitted dirty files from Git status without manual tracking.
-4. **Authority & Injection Defense**: Untrusted external memories (e.g. untrusted README injections) are quarantined as `proposed`. Agent overrides against explicit user decisions are flagged as honest abstentions.
-5. **Zero Disk Locks on Reads**: `recall()` is a 100% pure read operation (<30ms latency), allowing multiple concurrent tools, subagents, and terminals without file lock contention.
-
----
-
-## 📁 Repository Structure
-
-```
-├── brain/
-│   ├── __init__.py
-│   ├── db.py               # Lean KùzuDB connection & schema (Memory, Handover, SUPERSEDES)
-│   ├── git_context.py      # Batched live Git discovery (branch, commit, dirty files)
-│   ├── memory_service.py   # Core logic: recall, remember, handoff, forget
-│   └── server.py           # FastMCP stdio server exposing tools to agents
-├── scripts/
-│   ├── benchmark_30_sessions.py # Official 30-session evaluation benchmark
-│   ├── test_git_timeline.py     # Live Git branch isolation demo
-│   ├── brain_cli.py             # CLI bridge for running tools directly
-│   └── audit_graph.py           # Database inspection & verification tool
-├── .agents/
-│   └── mcp_config.json     # Workspace-scoped Antigravity configuration
-├── .mcp.json               # Standard VS Code / Cursor / Claude Desktop MCP config
-├── opencode.json           # Native OpenCode MCP configuration
-├── AGENTS.md               # Agent guidelines instructing models when to use Cortex
-├── requirements.txt
-└── pyproject.toml
+```powershell
+python -m pip install -e ".[dev]"
+python -m scripts.demo
 ```
 
----
+Open [the local demo](http://127.0.0.1:8765/) and click **Run the live handoff**. The demo uses a scripted ticketing conversation, real MCP calls to two independent server processes, and a fresh temporary Git repo and database per run. It works without an LLM account or API key after dependencies are installed. See [the PBL walkthrough and release audit](PBL.md) for the pitch, evidence and remaining work.
 
-## 🚀 Quickstart
-
-### 1. Installation
-
-```bash
-git clone https://github.com/Harimuraliksofficial/Cortex.git
-cd Cortex
-pip install -r requirements.txt
+```powershell
+python -m scripts.demo --check
+python -m scripts.benchmark_30_sessions
+python -m pytest -q
 ```
 
-### 2. Run the Benchmark
+The benchmark scores 30 labeled synthetic queries. It reports required matches, other memories included, response size and measured service time.
 
-Verify that all 30 simulated sessions pass end-to-end:
+## Connect a coding client
 
-```bash
-python scripts/benchmark_30_sessions.py
+Install Cortex from the checkout and configure the client's stdio MCP server to launch `cortex-brain` or `python -m brain.server` using the installation's absolute executable path. Set the same absolute `CORTEX_DB_PATH` in both clients or use the default location under `~/.knowledge-brain/brain.kuzu`. Pass the same absolute checkout path as `repo_path` in tools, or configure `CORTEX_REPO_PATH` for a single-workspace client. When both are omitted, tools use the server's launch directory. The checked-in JSON configs are starting points for clients that support those formats.
+
+From the installed Python environment, generate a config with absolute paths:
+
+```powershell
+python -m scripts.mcp_setup codex --workspace C:/projects/campus-tickets --db C:/data/brain.kuzu
+python -m scripts.mcp_setup claude --workspace C:/projects/campus-tickets --db C:/data/brain.kuzu
+python -m scripts.mcp_setup antigravity --workspace C:/projects/campus-tickets --db C:/data/brain.kuzu
+python -m scripts.mcp_setup check --workspace C:/projects/campus-tickets --db C:/data/brain.kuzu
 ```
 
-### 3. Test Git Timeline Isolation
+Merge the generated server entry into Codex's config.toml, Claude Code's project .mcp.json, or Antigravity's MCP configuration. For OpenCode, use `opencode-v1` or `opencode-v2` according to your installed version. The `check` command launches Cortex using the same interpreter and paths, verifies the four tool names over stdio, and runs recall. The check can initialize a new database if the file does not exist.
 
-See how Cortex automatically isolates memories and captures uncommitted files across Git branches:
+| MCP tool | Behavior |
+| --- | --- |
+| `remember` | Record a decision, constraint, preference or failed attempt. Use a stable `subject_key` and `replaces_previous=true` for a replacement on the current branch. |
+| `handoff` | Save the summary, next steps, blockers and Git dirty paths. Atomically close the previous checkpoint on that branch. |
+| `recall` | Retrieve the same branch's checkpoint and relevant active memories. The response fits the supplied cap. |
+| `forget` | Logically delete matching memory and checkpoint records across branches of the selected checkout. |
 
-```bash
-python scripts/test_git_timeline.py
-```
+Use the recorded project guidelines in [AGENTS.md](AGENTS.md) to prompt clients to save and recall at the right times. Save a checkpoint before switching tools or before the conversation limit approaches. Capture depends on the client making the tool calls. Move code changes through Git or share the same working tree. A checkpoint captures paths and supplied descriptions.
 
----
+### Context sizing
 
-## 🔌 Connecting to Coding Agents
+The context window is the amount of input and output a model can handle in a request. Cortex controls how much recall text it contributes to the input window. The `token_budget` argument retains its MCP name for compatibility. Cortex measures UTF-8 bytes and caps the entire recall string, including headings, handover and Git paths. The cap excludes MCP and client formatting. A client's tokenizer can calculate the precise model cost.
 
-### Antigravity (IDE & 2.0 Desktop)
-Add Cortex to `~/.gemini/config/mcp_config.json` or `.agents/mcp_config.json`:
+Recall prioritizes next steps and blockers, ranks matching memories by word overlap in titles, topics, keys and content, then adds summary and file details that fit. Large entries are skipped as complete units. Failed attempts are surfaced when relevant, and proposed text stays out of recall. A score describes lexical overlap. Same-branch records are selected without branch inheritance or automatic merge. Repositories are scoped by local checkout path.
 
-```json
-{
-  "mcpServers": {
-    "knowledge-brain": {
-      "command": "python",
-      "args": ["-m", "brain.server"],
-      "env": {
-        "PYTHONPATH": ".",
-        "PYTHONIOENCODING": "utf-8"
-      }
-    }
-  }
-}
-```
+### Storage and trust
 
-### OpenCode
-Add Cortex to `~/.config/opencode/opencode.jsonc` or `opencode.json`:
+Cortex is a local tool for trusted clients running under one user account. Project and branch scopes organize retrieval. The calling client can choose the workspace and supply provenance labels. Those labels support review rules. Deployment across users requires a verified identity and authorization model.
 
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "knowledge-brain": {
-      "type": "local",
-      "command": ["python", "-m", "brain.server"],
-      "environment": {
-        "PYTHONPATH": ".",
-        "PYTHONIOENCODING": "utf-8"
-      }
-    }
-  }
-}
-```
-
-### Claude Desktop / Cursor
-Use the included `.mcp.json`.
-
----
-
-## 🛠️ MCP Tool Reference
-
-| Tool | Parameters | Description |
-| :--- | :--- | :--- |
-| `recall` | `query`, `token_budget`, `repo_path` | Retrieves active decisions, constraints, and open handovers fitted into the token budget. Pure read (<30ms). |
-| `remember` | `title`, `content`, `topic`, `kind`, `subject_key`, `replaces_previous`, `repo_path` | Records durable knowledge (`decision`, `constraint`, `failed_attempt`). Supports decision supersession. |
-| `handoff` | `summary`, `next_steps`, `blockers`, `repo_path` | Checkpoints current task state and attaches uncommitted dirty files from Git status. |
-| `forget` | `target`, `repo_path` | Cascading verified deletion that scrubs matching memories with 0 leaks. |
-
----
-
-## 📄 License
-MIT License.
+The database is opened per tool call. Existing recall stores are opened read-only. The first call can initialize a new store. Concurrent access is subject to Kùzu's database file locks, and busy operations can be retried. Keep backups of important stores and treat `forget` as logical deletion. Kùzu upstream is archived, and this build pins the version used by the test suite. [Kùzu releases](https://github.com/kuzudb/kuzu/releases)

@@ -1,365 +1,258 @@
+﻿import re
 import time
 import uuid
-from typing import Dict, List, Optional, Any
 
 from brain.db import Database, get_db
 from brain.git_context import get_git_context
 
-def _uuid7() -> str:
-    return str(uuid.uuid4())
+WORDS = re.compile(r"[^\W_]+")
+MAX_BUDGET = 32768
+
+
+def _required(value: str, label: str, limit: int) -> str:
+    value = value.strip()
+    if not value or len(value) > limit:
+        raise ValueError(f"{label} must contain 1 to {limit} characters")
+    return value
+
+
+def _display(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _units(text: str) -> int:
+    return len(text.encode("utf-8", errors="replace"))
+
 
 class MemoryService:
-    def __init__(self, db: Optional[Database] = None):
-        self.db = db or get_db()
+    def __init__(self, db: Database | None = None):
+        self.db = db if db is not None else get_db()
 
     def remember(
-        self,
-        title: str,
-        content: str,
-        topic: str = "general",
-        kind: str = "decision",
-        subject_key: str = "",
-        authority: str = "user",
-        origin_trust: str = "direct_user",
-        replaces_previous: bool = False,
-        repo_path: Optional[str] = None,
-        agent_name: str = "agent"
-    ) -> Dict[str, Any]:
-        """
-        Records durable knowledge: decisions, constraints, or failed attempts.
-        Handles authority conflict detection and explicit decision supersession.
-        """
-        git_info = get_git_context(repo_path)
-        repo_id = git_info["repo_id"]
-        branch = git_info["branch"]
-        key = subject_key.strip().lower() or topic.strip().lower()
-
-        # 1. Injection Defense: Untrusted sources are quarantined as proposed
-        tainted = (origin_trust == "external_untrusted")
-        status = "proposed" if tainted else "active"
-
-        # 2. Check existing active memories on the same subject key
-        check_q = """
-        MATCH (m:Memory)
-        WHERE m.repo_id = $repo_id AND m.subject_key = $key AND m.status = 'active'
-        RETURN m.id, m.authority, m.title
-        """
-        res = self.db.execute(check_q, {"repo_id": repo_id, "key": key})
-        existing = []
-        while res.has_next():
-            row = res.get_next()
-            existing.append({"id": row[0], "authority": row[1], "title": row[2]})
-
-        # 3. Authority Validation: Agent cannot override user decisions without permission
-        conflict_detected = False
-        conflict_target = ""
-        if existing and authority == "agent" and existing[0]["authority"] == "user":
-            conflict_detected = True
-            conflict_target = existing[0]["title"]
-            status = "proposed"
-
-        superseded_id = None
-        if replaces_previous and existing and not conflict_detected:
-            superseded_id = existing[0]["id"]
-
-        # 4. Insert Memory node
-        memory_id = _uuid7()
-        insert_q = """
-        CREATE (m:Memory {
-            id: $id,
-            repo_id: $repo_id,
-            branch: $branch,
-            kind: $kind,
-            topic: $topic,
-            subject_key: $key,
-            title: $title,
-            content: $content,
-            status: $status,
-            authority: $authority,
-            conflict_with: $conflict_with,
-            created_at: current_timestamp(),
-            updated_at: current_timestamp()
-        })
-        """
-        self.db.execute(insert_q, {
-            "id": memory_id,
-            "repo_id": repo_id,
-            "branch": branch,
-            "kind": kind,
-            "topic": topic.strip().lower(),
-            "key": key,
-            "title": title.strip(),
-            "content": content.strip(),
-            "status": status,
-            "authority": authority,
-            "conflict_with": conflict_target
-        })
-
-        # 5. Handle Supersession Relationship
-        if superseded_id and not conflict_detected:
+        self, title: str, content: str, topic: str = "general", kind: str = "decision",
+        subject_key: str = "", authority: str = "user", origin_trust: str = "direct_user",
+        replaces_previous: bool = False, repo_path: str | None = None,
+        agent_name: str = "agent",
+    ) -> dict:
+        title = _required(title, "title", 256)
+        content = _required(content, "content", 16000)
+        topic = _required(topic, "topic", 128).lower()
+        key = _required(subject_key.strip() or topic, "subject_key", 256).lower()
+        if kind not in {"decision", "constraint", "failed_attempt", "preference"}:
+            raise ValueError("kind must be decision, constraint, failed_attempt, or preference")
+        if authority not in {"user", "agent"}:
+            raise ValueError("authority must be user or agent")
+        if origin_trust not in {"direct_user", "external_untrusted"}:
+            raise ValueError("origin_trust must be direct_user or external_untrusted")
+        git = get_git_context(repo_path, include_dirty=False)
+        scope = {"repo": git["repo_id"], "branch": git["branch"]}
+        memory_id = str(uuid.uuid4())
+        with self.db.transaction():
+            existing = self.db.execute(
+                """
+                MATCH (m:Memory)
+                WHERE m.repo_id = $repo AND m.branch = $branch AND m.subject_key = $key
+                  AND m.kind = $kind AND m.status = 'active'
+                RETURN m.id, m.authority, m.title ORDER BY m.created_at DESC, m.id
+                """,
+                {**scope, "key": key, "kind": kind},
+            ).get_all()
+            user_choice = next((row for row in existing if row[1] == "user"), None)
+            conflict = authority == "agent" and user_choice is not None
+            status = "proposed" if conflict or origin_trust == "external_untrusted" else "active"
+            replaced = [row[0] for row in existing] if replaces_previous and status == "active" else []
             self.db.execute(
-                "MATCH (old:Memory {id: $oid}) SET old.status = 'superseded'",
-                {"oid": superseded_id}
+                """
+                CREATE (:Memory {
+                    id: $id, repo_id: $repo, branch: $branch, kind: $kind, topic: $topic,
+                    subject_key: $key, title: $title, content: $content, authority: $authority,
+                    status: $status, conflict_with: $conflict_with,
+                    created_at: current_timestamp(), updated_at: current_timestamp()
+                })
+                """,
+                {
+                    **scope, "id": memory_id, "kind": kind, "topic": topic, "key": key,
+                    "title": title, "content": content, "authority": authority, "status": status,
+                    "conflict_with": user_choice[2] if conflict else "",
+                },
             )
-            self.db.execute("""
-                MATCH (new:Memory {id: $nid}), (old:Memory {id: $oid})
-                CREATE (new)-[:SUPERSEDES {reason: 'superseded by newer decision', created_at: current_timestamp()}]->(old)
-            """, {"nid": memory_id, "oid": superseded_id})
-
+            if replaced:
+                self.db.execute(
+                    """
+                    MATCH (new:Memory {id: $id}), (old:Memory)
+                    WHERE old.id IN $replaced
+                    SET old.status = 'superseded', old.updated_at = current_timestamp()
+                    CREATE (new)-[:SUPERSEDES {
+                        reason: 'superseded by newer decision', created_at: current_timestamp()
+                    }]->(old)
+                    """,
+                    {"id": memory_id, "replaced": replaced},
+                )
         return {
-            "memory_id": memory_id,
-            "status": "success",
-            "recorded_status": status,
-            "superseded_id": superseded_id,
-            "conflict_detected": conflict_detected,
-            "repo_id": repo_id,
-            "branch": branch
+            "memory_id": memory_id, "status": "success", "recorded_status": status,
+            "superseded_id": replaced[0] if replaced else None, "superseded_ids": replaced,
+            "conflict_detected": conflict, "repo_id": git["repo_id"], "branch": git["branch"],
         }
 
-    def recall(
-        self,
-        query: str = "",
-        token_budget: int = 1200,
-        repo_path: Optional[str] = None
-    ) -> Dict[str, Any]:
-        """
-        Pure read query: Fetches active decisions, constraints, and open handovers.
-        Zero disk writes during retrieval.
-        """
-        start_time = time.time()
-        git_info = get_git_context(repo_path)
-        repo_id = git_info["repo_id"]
-        branch = git_info["branch"]
-
-        # 1. Fetch latest open handover for this repo & branch
-        h_query = """
-        MATCH (h:Handover)
-        WHERE h.repo_id = $repo_id AND h.branch = $branch AND h.status = 'open'
-        RETURN h.id, h.agent_name, h.summary, h.next_steps, h.blockers, h.dirty_files
-        ORDER BY h.created_at DESC
-        LIMIT 1
-        """
-        h_res = self.db.execute(h_query, {"repo_id": repo_id, "branch": branch})
-        handover = None
-        if h_res.has_next():
-            row = h_res.get_next()
-            handover = {
-                "id": row[0],
-                "agent_name": row[1],
-                "summary": row[2],
-                "next_steps": row[3],
-                "blockers": row[4],
-                "dirty_files": row[5] or []
-            }
-
-        # 2. Fetch active memories for this repo
-        mem_query = """
-        MATCH (m:Memory)
-        WHERE m.repo_id = $repo_id AND m.status = 'active'
-        RETURN m.id, m.kind, m.subject_key, m.title, m.content, m.authority, m.topic
-        """
-        mem_res = self.db.execute(mem_query, {"repo_id": repo_id})
+    def recall(self, query: str = "", token_budget: int = 1200, repo_path: str | None = None) -> dict:
+        if not 0 <= token_budget <= MAX_BUDGET:
+            raise ValueError(f"token_budget must be between 0 and {MAX_BUDGET}")
+        if len(query) > 4096:
+            raise ValueError("query must contain at most 4096 characters")
+        start = time.perf_counter()
+        git = get_git_context(repo_path)
+        scope = {"repo": git["repo_id"], "branch": git["branch"]}
+        with self.db.transaction(read_only=True):
+            checkpoints = self.db.execute(
+                """
+                MATCH (h:Handover)
+                WHERE h.repo_id = $repo AND h.branch = $branch AND h.status = 'open'
+                RETURN h.agent_name, h.summary, h.next_steps, h.blockers, h.dirty_files
+                ORDER BY h.created_at DESC, h.id LIMIT 1
+                """,
+                scope,
+            ).get_all()
+            memories = self.db.execute(
+                """
+                MATCH (m:Memory)
+                WHERE m.repo_id = $repo AND m.branch = $branch AND m.status = 'active'
+                RETURN m.kind, m.subject_key, m.title, m.content, m.authority, m.topic
+                ORDER BY m.updated_at DESC, m.id
+                """,
+                scope,
+            ).get_all()
+            conflict_count = self.db.execute(
+                """
+                MATCH (m:Memory)
+                WHERE m.repo_id = $repo AND m.branch = $branch
+                  AND m.status = 'proposed' AND m.conflict_with <> ''
+                RETURN count(m)
+                """,
+                scope,
+            ).get_next()[0]
+        terms = set(WORDS.findall(query.casefold()))
         candidates = []
-        query_tokens = set(query.lower().split()) if query else set()
+        for kind, key, title, content, authority, topic in memories:
+            metadata = set(WORDS.findall(f"{key} {title} {topic}".casefold()))
+            body = set(WORDS.findall(content.casefold()))
+            score = 3 * len(terms & metadata) + len(terms & body)
+            if terms and not score and kind != "constraint":
+                continue
+            candidates.append((score, kind == "constraint", kind, title, content, authority))
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
 
-        while mem_res.has_next():
-            row = mem_res.get_next()
-            mid, kind, key, title, content, auth, topic = row[0], row[1], row[2], row[3], row[4], row[5], row[6]
+        sections = []
+        remaining = token_budget
 
-            # In-memory relevance score
-            search_text = f"{title} {content} {topic} {key}".lower()
-            if query_tokens:
-                score = sum(1.0 for token in query_tokens if token in search_text)
-                if kind in ("failed_attempt", "constraint"):
-                    score += 0.5  # Prioritize safety constraints and past failures
-            else:
-                score = 1.0
+        def add(line: str) -> bool:
+            nonlocal remaining
+            cost = _units(line) + bool(sections)  # Include the line separator.
+            if cost > remaining:
+                return False
+            sections.append(line)
+            remaining -= cost
+            return True
 
-            candidates.append({
-                "id": mid,
-                "kind": kind,
-                "key": key,
-                "title": title,
-                "content": content,
-                "authority": auth,
-                "score": score
-            })
-
-        # Sort by relevance
-        candidates.sort(key=lambda x: x["score"], reverse=True)
-
-        # 3. Format Context Markdown
-        sections = [f"# Knowledge Brain Context (Repo: {git_info['repo_name']} | Branch: {branch})"]
-
-        if git_info["dirty_files"]:
-            sections.append(f"> Note: Currently modified uncommitted files on disk: {', '.join(git_info['dirty_files'])}")
-
-        # Check for authority conflicts / honest abstentions
-        conf_q = """
-        MATCH (m:Memory)
-        WHERE m.repo_id = $repo_id AND m.status = 'proposed' AND m.conflict_with <> ''
-        RETURN m.title, m.conflict_with
-        """
-        conf_res = self.db.execute(conf_q, {"repo_id": repo_id})
-        conflicts = []
-        while conf_res.has_next():
-            crow = conf_res.get_next()
-            conflicts.append(f"- **[HONEST ABSTENTION / CONFLICT]** Proposed '{crow[0]}' contradicts active decision '{crow[1]}'")
-
-        if conflicts:
-            sections.append("## Authority Conflicts & Honest Abstentions")
-            sections.extend(conflicts)
-
-        if handover:
-            sections.append("## Active Handover Checkpoint")
-            sections.append(f"- **From Agent:** {handover['agent_name']}")
-            sections.append(f"- **Summary:** {handover['summary']}")
-            sections.append(f"- **Next Steps:** {handover['next_steps']}")
-            if handover["blockers"]:
-                sections.append(f"- **Blockers:** {handover['blockers']}")
-
-        if candidates:
-            sections.append("## Active Decisions & Constraints")
-            token_count = 0
-            for item in candidates:
-                line = f"- **[{item['kind'].upper()}] {item['title']}** ({item['authority']}): {item['content']}"
-                item_tokens = len(line.split()) * 2  # Approximate token estimate
-                if token_count + item_tokens > token_budget:
-                    break
-                sections.append(line)
-                token_count += item_tokens
-
-        context_md = "\n".join(sections)
-        retrieved_tokens = len(context_md.split()) * 2
-        latency_ms = int((time.time() - start_time) * 1000)
-
-        # Metrics calculation (pure in-memory, no disk writes)
-        count_res = self.db.execute("MATCH (m:Memory {repo_id: $rid}) RETURN count(m)", {"rid": repo_id})
-        total_memories = count_res.get_next()[0] if count_res.has_next() else 0
-        baseline_tokens = max(retrieved_tokens, total_memories * 80 + 1500)
-        savings_pct = round(max(0.0, (1.0 - (retrieved_tokens / baseline_tokens)) * 100), 1)
-
+        # Pack task resumption fields before optional context. Skip oversized items.
+        add(f"# Knowledge Brain | {_display(git['repo_name'])} | {_display(git['branch'])}")
+        if checkpoints:
+            _, _, next_steps, blockers, _ = checkpoints[0]
+            add(f"- Next steps: {_display(next_steps)}")
+            if blockers:
+                add(f"- Blockers: {_display(blockers)}")
+        included = 0
+        for _, _, kind, title, content, authority in candidates:
+            included += add(f"- [{kind.upper()}] {_display(title)} ({authority}): {_display(content)}")
+        if checkpoints:
+            agent, summary, _, _, _ = checkpoints[0]
+            add(f"- Handover from {_display(agent)}: {_display(summary)}")
+        if conflict_count:
+            add(f"- Authority conflicts pending review: {conflict_count}")
+        saved_files = (checkpoints[0][4] or []) if checkpoints else []
+        included_files = set()
+        for filename in saved_files:
+            if add(f"- Saved modified file: {_display(filename)}"):
+                included_files.add(filename)
+        for filename in git["dirty_files"]:
+            if filename not in included_files:
+                add(f"- Currently modified file: {_display(filename)}")
+        context = "\n".join(sections)
         return {
-            "context": context_md,
+            "context": context,
             "metrics": {
-                "retrieved_tokens": retrieved_tokens,
-                "full_history_tokens": baseline_tokens,
-                "savings_pct": savings_pct,
-                "latency_ms": latency_ms
-            }
+                "context_bytes": token_budget - remaining,
+                "budget_unit": "utf8_bytes",
+                "budget": token_budget,
+                "matched_memories": len(candidates),
+                "included_memories": included,
+                "latency_ms": round((time.perf_counter() - start) * 1000, 1),
+            },
         }
 
     def handoff(
-        self,
-        summary: str,
-        next_steps: str,
-        blockers: str = "",
-        agent_name: str = "agent",
-        repo_path: Optional[str] = None
-    ) -> Dict[str, Any]:
-        """
-        Creates a session handover checkpoint with live Git dirty files detection.
-        Closes prior open handovers for the current branch.
-        """
-        git_info = get_git_context(repo_path)
-        repo_id = git_info["repo_id"]
-        branch = git_info["branch"]
-        handover_id = _uuid7()
-
-        # Close prior open handovers on this branch
-        close_q = """
-        MATCH (h:Handover)
-        WHERE h.repo_id = $repo_id AND h.branch = $branch AND h.status = 'open'
-        SET h.status = 'closed'
-        """
-        self.db.execute(close_q, {"repo_id": repo_id, "branch": branch})
-
-        # Insert new handover
-        insert_q = """
-        CREATE (h:Handover {
-            id: $id,
-            repo_id: $repo_id,
-            branch: $branch,
-            status: 'open',
-            agent_name: $agent,
-            summary: $summary,
-            next_steps: $next_steps,
-            blockers: $blockers,
-            dirty_files: $dirty_files,
-            created_at: current_timestamp()
-        })
-        """
-        self.db.execute(insert_q, {
-            "id": handover_id,
-            "repo_id": repo_id,
-            "branch": branch,
-            "agent": agent_name,
-            "summary": summary.strip(),
-            "next_steps": next_steps.strip(),
-            "blockers": blockers.strip(),
-            "dirty_files": git_info["dirty_files"]
-        })
-
+        self, summary: str, next_steps: str, blockers: str = "", agent_name: str = "agent",
+        repo_path: str | None = None,
+    ) -> dict:
+        summary = _required(summary, "summary", 16000)
+        next_steps = _required(next_steps, "next_steps", 16000)
+        agent_name = _required(agent_name, "agent_name", 128)
+        if len(blockers) > 16000:
+            raise ValueError("blockers must contain at most 16000 characters")
+        git = get_git_context(repo_path)
+        handover_id = str(uuid.uuid4())
+        scope = {"repo": git["repo_id"], "branch": git["branch"]}
+        with self.db.transaction():
+            self.db.execute(
+                """
+                MATCH (h:Handover)
+                WHERE h.repo_id = $repo AND h.branch = $branch AND h.status = 'open'
+                SET h.status = 'closed'
+                """,
+                scope,
+            )
+            self.db.execute(
+                """
+                CREATE (:Handover {
+                    id: $id, repo_id: $repo, branch: $branch, status: 'open',
+                    agent_name: $agent, summary: $summary, next_steps: $next_steps,
+                    blockers: $blockers, dirty_files: $files, created_at: current_timestamp()
+                })
+                """,
+                {
+                    **scope, "id": handover_id, "agent": agent_name, "summary": summary,
+                    "next_steps": next_steps, "blockers": blockers.strip(), "files": git["dirty_files"],
+                },
+            )
         return {
-            "handover_id": handover_id,
-            "branch": branch,
-            "dirty_files_captured": git_info["dirty_files"]
+            "handover_id": handover_id, "branch": git["branch"],
+            "dirty_files_captured": git["dirty_files"],
         }
 
-    def forget(self, target: str, repo_path: Optional[str] = None) -> Dict[str, Any]:
-        """
-        Verified Cascading Deletion: Scrubs matching memories and handovers,
-        guaranteeing zero data leaks.
-        """
-        git_info = get_git_context(repo_path)
-        repo_id = git_info["repo_id"]
-        cleaned_target = target.strip()
-        if not cleaned_target:
-            return {"status": "error", "message": "Empty target"}
-
-        # 1. Scrub matching memories
-        find_m = "MATCH (m:Memory {repo_id: $rid}) RETURN m.id, m.title, m.content"
-        res = self.db.execute(find_m, {"rid": repo_id})
-        to_scrub = []
-        while res.has_next():
-            row = res.get_next()
-            mid, title, content = row[0], row[1], row[2]
-            if cleaned_target.lower() in title.lower() or cleaned_target.lower() in content.lower():
-                to_scrub.append(mid)
-
-        for mid in to_scrub:
-            self.db.execute("MATCH (m:Memory {id: $id}) DETACH DELETE m", {"id": mid})
-
-        # 2. Scrub matching handovers
-        find_h = "MATCH (h:Handover {repo_id: $rid}) RETURN h.id, h.summary, h.next_steps, h.blockers"
-        res_h = self.db.execute(find_h, {"rid": repo_id})
-        to_scrub_h = []
-        while res_h.has_next():
-            row = res_h.get_next()
-            hid, summary, next_s, blockers = row[0], row[1], row[2], row[3]
-            blob = f"{summary} {next_s} {blockers}".lower()
-            if cleaned_target.lower() in blob:
-                to_scrub_h.append(hid)
-
-        for hid in to_scrub_h:
-            self.db.execute("MATCH (h:Handover {id: $id}) DELETE h", {"id": hid})
-
-        # 3. Post-deletion leak verification
-        v_res = self.db.execute(
-            "MATCH (m:Memory {repo_id: $rid}) WHERE m.status = 'active' RETURN m.title, m.content",
-            {"rid": repo_id}
-        )
-        leak_count = 0
-        while v_res.has_next():
-            v_row = v_res.get_next()
-            if cleaned_target.lower() in v_row[0].lower() or cleaned_target.lower() in v_row[1].lower():
-                leak_count += 1
-
+    def forget(self, target: str, repo_path: str | None = None) -> dict:
+        target = _required(target, "target", 16000).casefold()
+        repo = {"repo": get_git_context(repo_path, include_dirty=False)["repo_id"]}
+        with self.db.transaction():
+            matched = {}
+            for label, fields, delete in (
+                ("Memory", "m.title, m.content, m.topic, m.subject_key, m.conflict_with", "DETACH DELETE"),
+                ("Handover", "m.summary, m.next_steps, m.blockers, m.agent_name, m.dirty_files", "DELETE"),
+            ):
+                rows = self.db.execute(
+                    f"MATCH (m:{label} {{repo_id: $repo}}) RETURN m.id, {fields}",
+                    repo,
+                ).get_all()
+                ids = []
+                for row in rows:
+                    values = (value for field in row[1:] for value in (field if isinstance(field, list) else [field]))
+                    if row[0].casefold() == target or any(target in (value or "").casefold() for value in values):
+                        ids.append(row[0])
+                if ids:
+                    self.db.execute(
+                        f"MATCH (m:{label}) WHERE m.id IN $ids {delete} m",
+                        {"ids": ids},
+                    )
+                matched[label] = len(ids)
         return {
-            "status": "success",
-            "target": target,
-            "scrubbed_memories": len(to_scrub),
-            "scrubbed_handovers": len(to_scrub_h),
-            "verification_passed": (leak_count == 0),
-            "leak_count": leak_count
+            "status": "success", "scrubbed_memories": matched["Memory"],
+            "scrubbed_handovers": matched["Handover"],
         }
