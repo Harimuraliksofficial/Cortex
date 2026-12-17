@@ -12,7 +12,7 @@ from fastmcp.client.transports import StdioTransport
 
 from brain.db import DEFAULT_DB_PATH
 
-NAME = "knowledge-brain"
+NAME = "cortex"
 ARGS = ["-m", "brain.server"]
 TOOLS = {"recall", "remember", "handoff", "forget"}
 

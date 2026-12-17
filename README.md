@@ -23,7 +23,7 @@ The benchmark scores 30 labeled synthetic queries. It reports required matches, 
 
 ## Connect a coding client
 
-Install Cortex from the checkout and configure the client's stdio MCP server to launch `cortex-brain` or `python -m brain.server` using the installation's absolute executable path. Set the same absolute `CORTEX_DB_PATH` in both clients or use the default location under `~/.knowledge-brain/brain.kuzu`. Pass the same absolute checkout path as `repo_path` in tools, or configure `CORTEX_REPO_PATH` for a single-workspace client. When both are omitted, tools use the server's launch directory. The checked-in JSON configs are starting points for clients that support those formats.
+Install Cortex from the checkout and configure the client's stdio MCP server to launch `cortex-brain` or `python -m brain.server` using the installation's absolute executable path. Set the same absolute `CORTEX_DB_PATH` in all clients. The default is `~/.cortex/cortex.kuzu`. An existing `~/.knowledge-brain/brain.kuzu` is reused if the new default does not exist. Pass the same absolute checkout path as `repo_path` in tools, or configure `CORTEX_REPO_PATH` for a single-workspace client. When both are omitted, tools use the server's launch directory. The checked-in JSON configs are starting points for clients that support those formats.
 
 From the installed Python environment, generate a config with absolute paths:
 
@@ -41,7 +41,7 @@ Merge the generated server entry into Codex's config.toml, Claude Code's project
 | `remember` | Record a decision, constraint, preference or failed attempt. Use a stable `subject_key` and `replaces_previous=true` for a replacement on the current branch. |
 | `handoff` | Save the summary, next steps, blockers and Git dirty paths. Atomically close the previous checkpoint on that branch. |
 | `recall` | Retrieve the same branch's checkpoint and relevant active memories. The response fits the supplied cap. |
-| `forget` | Logically delete matching memory and checkpoint records across branches of the selected checkout. |
+| `forget` | Logically delete matching records in one checkout. Use `all_workspaces=true` only for an explicitly authorized database-wide deletion. |
 
 Use the recorded project guidelines in [AGENTS.md](AGENTS.md) to prompt clients to save and recall at the right times. Save a checkpoint before switching tools or before the conversation limit approaches. Capture depends on the client making the tool calls. Move code changes through Git or share the same working tree. A checkpoint captures paths and supplied descriptions.
 

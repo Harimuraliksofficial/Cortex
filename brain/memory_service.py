@@ -228,9 +228,12 @@ class MemoryService:
             "dirty_files_captured": git["dirty_files"],
         }
 
-    def forget(self, target: str, repo_path: str | None = None) -> dict:
+    def forget(self, target: str, repo_path: str | None = None, *, all_workspaces: bool = False) -> dict:
         target = _required(target, "target", 16000).casefold()
-        repo = {"repo": get_git_context(repo_path, include_dirty=False)["repo_id"]}
+        if all_workspaces and repo_path is not None:
+            raise ValueError("Choose either repo_path or all_workspaces")
+        repo = {} if all_workspaces else {"repo": get_git_context(repo_path, include_dirty=False)["repo_id"]}
+        filter_clause = "WHERE m.repo_id = $repo" if repo else ""
         with self.db.transaction():
             matched = {}
             for label, fields, delete in (
@@ -238,7 +241,7 @@ class MemoryService:
                 ("Handover", "m.summary, m.next_steps, m.blockers, m.agent_name, m.dirty_files", "DELETE"),
             ):
                 rows = self.db.execute(
-                    f"MATCH (m:{label} {{repo_id: $repo}}) RETURN m.id, {fields}",
+                    f"MATCH (m:{label}) {filter_clause} RETURN m.id, {fields}",
                     repo,
                 ).get_all()
                 ids = []

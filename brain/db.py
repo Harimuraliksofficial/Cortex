@@ -5,7 +5,9 @@ from typing import Any
 
 import kuzu
 
-DEFAULT_DB_PATH = os.path.expanduser("~/.knowledge-brain/brain.kuzu")
+_current_path = os.path.expanduser("~/.cortex/cortex.kuzu")
+_legacy_path = os.path.expanduser("~/.knowledge-brain/brain.kuzu")
+DEFAULT_DB_PATH = _legacy_path if not os.path.exists(_current_path) and os.path.isfile(_legacy_path) else _current_path
 
 
 LEAN_DDL = [

@@ -8,7 +8,7 @@ from brain.db import get_db
 from brain.memory_service import MemoryService
 
 mcp = FastMCP(
-    name="knowledge-brain",
+    name="cortex",
     instructions="""
     Knowledge Brain stores project decisions, failed attempts and task handovers.
     Pass repo_path with your workspace directory. Start with recall and checkpoint
@@ -67,10 +67,11 @@ def handoff(
 
 
 @mcp.tool()
-def forget(target: str, repo_path: str = "") -> str:
-    """Delete matching database records across branches of the specified workspace."""
+def forget(target: str, repo_path: str = "", all_workspaces: bool = False) -> str:
+    """Delete matching records in one workspace. Use all_workspaces only with explicit user approval."""
+    path = (repo_path.strip() or None) if all_workspaces else workspace(repo_path)
     with service() as brain:
-        result = brain.forget(target, workspace(repo_path))
+        result = brain.forget(target, path, all_workspaces=all_workspaces)
     return f"Deleted {result['scrubbed_memories']} memories and {result['scrubbed_handovers']} handovers."
 
 
