@@ -2,6 +2,21 @@
 
 import pytest
 
+
+def test_locked_demo_workspace(tmp_path, monkeypatch):
+    from brain import server
+    root = tmp_path / "demo"
+    root.mkdir()
+    monkeypatch.setenv("CORTEX_REPO_PATH", str(root))
+    monkeypatch.setenv("CORTEX_LOCK_WORKSPACE", "1")
+    assert server.workspace("") == server.workspace(str(root / "nested")) == str(root.resolve())
+    with pytest.raises(ValueError):
+        server.workspace(str(tmp_path))
+    with pytest.raises(ValueError):
+        server.forget("sample", all_workspaces=True)
+    monkeypatch.delenv("CORTEX_LOCK_WORKSPACE")
+    assert server.workspace(str(tmp_path)) == str(tmp_path)
+
 from brain.db import Database
 from brain.git_context import get_git_context
 from brain.memory_service import MemoryService
@@ -155,3 +170,30 @@ def test_existing_graph_reopens_read_only(tmp_path, repository):
     with Database(db_path, read_only=True) as db:
         assert db.read_only
         assert "Persisted decision" in MemoryService(db).recall(repo_path=str(repository))["context"]
+
+def test_shared_project_switch(tmp_path, monkeypatch):
+    from brain import server
+    from scripts.cortex_prompt import lookup
+    first, second = tmp_path / "one", tmp_path / "two"
+    first.mkdir()
+    second.mkdir()
+    store = tmp_path / "shared.kuzu"
+    with Database(str(store)):
+        pass
+    monkeypatch.setenv("CORTEX_SHARED", "1")
+    monkeypatch.setenv("CORTEX_DB_PATH", str(store))
+    monkeypatch.setenv("CORTEX_REPO_PATH", str(first))
+    monkeypatch.delenv("CORTEX_LOCK_WORKSPACE", raising=False)
+    monkeypatch.setenv("CORTEX_REQUIRE_PATH", "1")
+    with pytest.raises(ValueError):
+        server.workspace("")
+    server.remember("Marker", "bluebird", repo_path=str(second))
+    monkeypatch.delenv("CORTEX_REQUIRE_PATH")
+    assert "bluebird" in server.recall()
+    assert "bluebird" not in server.recall(repo_path=str(first))
+    assert "bluebird" in lookup({"cwd":str(second), "prompt":"Marker"}, store)
+    server.handoff("work", "check results", repo_path=str(first))
+    assert "check results" in server.recall()
+    assert "bluebird" not in server.recall()
+    with pytest.raises(ValueError):
+        server.forget("Marker")

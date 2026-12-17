@@ -1,13 +1,15 @@
 {
   "mcpServers": {
     "cortex": {
-      "type": "stdio",
       "command": "python",
-      "args": ["-m", "brain.server"],
+      "args": [
+        "-m",
+        "brain.server"
+      ],
       "env": {
-        "PYTHONPATH": ".",
         "PYTHONIOENCODING": "utf-8"
-      }
+      },
+      "type": "stdio"
     }
   }
 }
