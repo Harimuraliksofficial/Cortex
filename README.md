@@ -2,9 +2,9 @@
 
 ## Windows quick start
 
-[Download the Cortex 1.2.2 installer](https://github.com/Harimuraliksofficial/Cortex/raw/refs/heads/main/installer/Cortex-Setup-1.2.2-Windows.zip) · [Read the installation and testing guide](installer/START-HERE.txt)
+**[Install Cortex with PowerShell and connect Antigravity, Claude Desktop and Codex](installer/WINDOWS.md)**
 
-For Windows x64 with Python 3.11 and Git, close Antigravity, Claude Desktop and Codex, extract the ZIP and double-click **Install-Cortex.cmd**. Restart the apps when setup finishes. This installer downloads **cortex-meow 1.2.2** from PyPI and configures local MCP connections. Existing Cortex entries are kept. Follow the guide to verify shared memory across apps.
+No ZIP required. The Windows x64 guide includes prerequisites, a verified download, app menus, manual configuration and a cross-app memory test for cortex-meow 1.2.2.
 
 **Cortex** is a high-performance Model Context Protocol (MCP) server that provides AI coding agents with **persistent, branch-aware, and mutable memory** powered by an embedded graph database ([KùzuDB](https://kuzudb.com)).
 
