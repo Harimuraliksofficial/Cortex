@@ -13,8 +13,9 @@ from fastmcp.client.transports import StdioTransport
 from brain.db import DEFAULT_DB_PATH
 
 NAME = "cortex"
-ARGS = ["-m", "brain.server"]
-TOOLS = {"recall", "remember", "handoff", "forget"}
+ARGS = (["-I", "-m", "cortex_launch"] if "site-packages" in Path(__file__).parts
+        else ["-m", "brain.server"])
+TOOLS = {"recall", "remember", "handoff", "forget", "list_projects", "purge_expired"}
 
 
 def config(client: str, executable: str, env: dict[str, str]) -> str:

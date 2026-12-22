@@ -81,6 +81,11 @@ class Database:
                 with self.transaction():
                     for statement in LEAN_DDL:
                         self.execute(statement)
+                    self.execute("ALTER TABLE Memory ADD IF NOT EXISTS expires_at TIMESTAMP")
+            self.has_expiry = not self.read_only or any(
+                name == "expires_at" for (name,) in
+                self.execute("CALL table_info('Memory') RETURN name").get_all()
+            )
         except BaseException:
             self.close()
             raise

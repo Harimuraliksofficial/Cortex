@@ -3,8 +3,8 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cortex-meow"
-version = "1.0.0"
+name = "cortex-graph-memory"
+version = "1.2.2"
 description = "Lean persistent graph memory MCP server for AI coding agents"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,15 +14,22 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+semantic = ["numpy>=1.24", "safetensors>=0.4", "tokenizers>=0.19"]
+benchmark = ["tiktoken>=0.8"]
 dev = [
     "pytest>=8.0.0"
 ]
 
 [project.scripts]
+cortex-cli = "brain.cli:main"
+cortex-update = "cortex_launch:main"
 cortex = "brain.server:main"
 cortex-config = "brain.mcp_setup:main"
 cortex-server = "brain.server:main"
 cortex-brain = "brain.server:main"
+
+[tool.setuptools]
+py-modules = ["cortex_launch"]
 
 [tool.setuptools.packages.find]
 where = ["."]

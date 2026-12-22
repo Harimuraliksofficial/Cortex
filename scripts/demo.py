@@ -14,7 +14,8 @@ from urllib.parse import urlsplit
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 
-from brain.db import Database
+from brain.projects import project_database
+from brain.git_context import get_git_context
 from scripts.mcp_setup import TOOLS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,7 +96,7 @@ async def run_demo(budget: int = 720) -> dict:
             git(repo, "checkout", "main")
             main_context = await call(second, "recall", repo, query=QUERY, token_budget=budget)
 
-        with Database(str(db_path), read_only=True) as db:
+        with project_database(db_path, get_git_context(str(repo)), read_only=True) as db:
             lineage = db.execute(
                 "MATCH (new:Memory)-[:SUPERSEDES]->(old:Memory) RETURN new.title, old.title"
             ).get_all()
@@ -107,7 +108,7 @@ async def run_demo(budget: int = 720) -> dict:
             "Modified file": "Saved modified file: reservation.py" in context,
         }
         checks = {
-            "Both sessions discovered all four tools": TOOLS <= first_tools and TOOLS <= second_tools,
+            "Both sessions discovered all required tools": TOOLS <= first_tools and TOOLS <= second_tools,
             "Disposable test memory deleted": forgotten.startswith("Deleted 1 memories"),
             "Retired decision excluded": (
                 bool(lineage) and lineage[0][1] == "Read then save ticket stock"
