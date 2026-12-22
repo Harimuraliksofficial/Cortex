@@ -1,5 +1,11 @@
 # Cortex: Persistent Graph Memory for Coding Agents
 
+## Windows quick start
+
+[Download the Cortex 1.2.2 installer](https://github.com/Harimuraliksofficial/Cortex/raw/refs/heads/main/installer/Cortex-Setup-1.2.2-Windows.zip) · [Read the installation and testing guide](installer/START-HERE.txt)
+
+For Windows x64 with Python 3.11 and Git, close Antigravity, Claude Desktop and Codex, extract the ZIP and double-click **Install-Cortex.cmd**. Restart the apps when setup finishes. This installer downloads **cortex-meow 1.2.2** from PyPI and configures local MCP connections. Existing Cortex entries are kept. Follow the guide to verify shared memory across apps.
+
 **Cortex** is a high-performance Model Context Protocol (MCP) server that provides AI coding agents with **persistent, branch-aware, and mutable memory** powered by an embedded graph database ([KùzuDB](https://kuzudb.com)).
 
 Unlike traditional vector databases that suffer from outdated context, conflicting documents, and context bloat, Cortex tracks **active architectural decisions, explicit supersession lineages, negative knowledge (failed attempts), and task handovers**.
