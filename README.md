@@ -2,7 +2,7 @@
 
 Cortex is a local Model Context Protocol (MCP) server. One coding client records project decisions and a task checkpoint. Another client can reopen the same workspace and recover the information it needs to continue. FastMCP serves the tools over stdio. Kùzu stores the records and the relationships between decisions on disk.
 
-Install or upgrade with `python -m pip install --upgrade "cortex-graph-memory[semantic]"`. Restart connected clients after upgrading. Run `python -m brain.install_vectors` for local semantic matching.
+Install or upgrade with `python -m pip install --upgrade "cortex-meow[semantic]"`. Restart connected clients after upgrading. Run `python -m brain.install_vectors` for local semantic matching.
 
 Version 1.2.2 includes per-project graphs, terminal access and improved current background color recall across clients.
 

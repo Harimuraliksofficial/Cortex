@@ -24,7 +24,7 @@ def version(value):
 
 def wheel_name(value):
     version(value)
-    return f"cortex_graph_memory-{value}-py3-none-any.whl"
+    return f"cortex_meow-{value}-py3-none-any.whl"
 
 
 def state():
